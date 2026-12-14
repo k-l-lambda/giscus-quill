@@ -44,3 +44,6 @@ public/themes/
 
 # CSS variables purging script (for development)
 styles/themes/reference.css
+
+# Rate-limiter test build output
+/.test-out
