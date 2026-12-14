@@ -15,7 +15,7 @@
     "dev": "yarn cscript --watch --preserveWatchOutput & yarn cthemes --watch & next dev",
     "build": "yarn cscript && yarn cthemes && yarn mscript && next build",
     "start": "next start",
-    "test": "tsc --target es2020 --module commonjs --outDir .test-out lib/annotations/rateLimit.ts && node --test test/*.test.js",
+    "test": "tsc --target es2020 --module commonjs --outDir .test-out lib/annotations/rateLimit.ts lib/readme.ts && node --test test/*.test.js",
     "lint": "stylelint styles/**/*.css && eslint . --cache --max-warnings 0",
     "lint:fix": "stylelint --fix styles/**/*.css && eslint --fix . --cache --max-warnings 0",
     "format": "prettier --check .",

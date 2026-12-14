@@ -1,5 +1,3 @@
-import { readFileSync } from 'fs';
-import { join } from 'path';
 import Head from 'next/head';
 import Script from 'next/script';
 import { ComponentProps, useContext, useEffect, useState } from 'react';
@@ -9,6 +7,7 @@ import { IComment, IReactionGroups } from '../lib/types/adapter';
 import { renderMarkdown } from '../services/github/markdown';
 import { getAppAccessToken } from '../services/github/getAppAccessToken';
 import { useDebounce } from '../lib/hooks';
+import { readReadme, splitReadme } from '../lib/readme';
 import Configuration from '../components/Configuration';
 import { ThemeContext } from '../lib/context';
 import { sendData } from '../lib/messages';
@@ -21,31 +20,12 @@ import { AvailableLanguage } from '../lib/i18n';
 import { env, meta } from '../lib/variables';
 import fallbacks from '../i18n.fallbacks.json';
 
-// This deployment replaced the README with its own and dropped the 34
-// translated copies, so every locale but English would miss its file. Fall back
-// to English rather than failing the prerender for that locale.
-function readReadme(localeSuffix: string) {
-  const candidates =
-    localeSuffix === '' ? ['README.md'] : [`README${localeSuffix}.md`, 'README.md'];
-  for (const name of candidates) {
-    try {
-      return readFileSync(join(process.cwd(), name), 'utf-8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  throw new Error('README.md is missing; pages/index.tsx renders it at build time.');
-}
-
 export async function getStaticProps({ locale }: GetStaticPropsContext) {
   const localeSuffix = locale === 'en' ? '' : `.${fallbacks[locale] ?? locale}`;
   const t = await getT(locale, 'config');
 
-  const readme = readReadme(localeSuffix);
-  const contents = readme.split('<!-- configuration -->');
-  const [afterConfig] = contents[1].split('<!-- end -->');
-
-  contents[1] = `${afterConfig}\n## ${t('tryItOut')} 👇👇👇\n`;
+  const { before, after } = splitReadme(readReadme(localeSuffix));
+  const contents = [before, `${after}\n## ${t('tryItOut')} 👇👇👇\n`];
 
   const token = await getAppAccessToken(env.demo_repo).catch(() => '');
   const [contentBefore, contentAfter] = await Promise.all(
