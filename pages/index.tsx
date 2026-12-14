@@ -21,12 +21,27 @@ import { AvailableLanguage } from '../lib/i18n';
 import { env, meta } from '../lib/variables';
 import fallbacks from '../i18n.fallbacks.json';
 
+// This deployment replaced the README with its own and dropped the 34
+// translated copies, so every locale but English would miss its file. Fall back
+// to English rather than failing the prerender for that locale.
+function readReadme(localeSuffix: string) {
+  const candidates =
+    localeSuffix === '' ? ['README.md'] : [`README${localeSuffix}.md`, 'README.md'];
+  for (const name of candidates) {
+    try {
+      return readFileSync(join(process.cwd(), name), 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error('README.md is missing; pages/index.tsx renders it at build time.');
+}
+
 export async function getStaticProps({ locale }: GetStaticPropsContext) {
   const localeSuffix = locale === 'en' ? '' : `.${fallbacks[locale] ?? locale}`;
   const t = await getT(locale, 'config');
 
-  const path = join(process.cwd(), `README${localeSuffix}.md`);
-  const readme = readFileSync(path, 'utf-8');
+  const readme = readReadme(localeSuffix);
   const contents = readme.split('<!-- configuration -->');
   const [afterConfig] = contents[1].split('<!-- end -->');
 
