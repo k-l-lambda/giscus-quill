@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { createRateLimiter, HOUR } from '../../lib/annotations/rateLimit';
 import { addCorsHeaders } from '../../lib/cors';
 import { assertOrigin } from '../../lib/config';
 import { decodeState } from '../../lib/oauth/state';
@@ -31,14 +32,14 @@ const MARKER = 'quill-annotation';
 const MAX_PAGES = 5;
 const GITHUB_USER_API_URL = 'https://api.github.com/user';
 
-// Posting limits, per GitHub account. The hour limit is the real one and is
-// checked against GitHub, so it holds across serverless instances and restarts;
-// the minute limit is an in-memory burst guard that only covers one instance.
-const RATE_PER_HOUR = Number(process.env.ANNOTATION_RATE_PER_HOUR || 10);
-const RATE_PER_MINUTE = Number(process.env.ANNOTATION_RATE_PER_MINUTE || 2);
-const MINUTE = 60 * 1000;
-const HOUR = 60 * MINUTE;
-const recent = new Map<string, number[]>();
+// Posting limits, per GitHub account.
+const limiter = createRateLimiter(
+  {
+    perHour: Number(process.env.ANNOTATION_RATE_PER_HOUR || 10),
+    perMinute: Number(process.env.ANNOTATION_RATE_PER_MINUTE || 2),
+  },
+  async (login) => hourlyCount(login),
+);
 
 const LIMITS = { path: 300, exact: 1000, context: 200, comment: 10000 };
 const PATH_RE = /^\/[A-Za-z0-9\-._~/%]*$/;
@@ -136,36 +137,21 @@ function gh(token: string, init: RequestInit = {}) {
 
 // The hourly limit is enforced by asking GitHub how many issues the user opened
 // in the window, which needs no extra storage and holds everywhere.
-async function hourlyCount(userToken: string, login: string) {
+async function hourlyCount(login: string) {
+  let token: string;
+  try {
+    token = await getAppAccessToken(REPO);
+  } catch {
+    return null;
+  }
   const since = new Date(Date.now() - HOUR).toISOString();
   const url =
     `https://api.github.com/search/issues?per_page=1&q=` +
     encodeURIComponent(`repo:${REPO} author:${login} is:issue created:>=${since}`);
-  const response = await fetch(url, gh(userToken));
+  const response = await fetch(url, gh(token));
   if (!response.ok) return null;
   const data = await response.json();
   return typeof data.total_count === 'number' ? data.total_count : null;
-}
-
-async function rateLimit(userToken: string, login: string) {
-  const now = Date.now();
-  const stamps = (recent.get(login) || []).filter((at) => now - at < MINUTE);
-  if (stamps.length >= RATE_PER_MINUTE) {
-    recent.set(login, stamps);
-    return `Too many annotations. Wait a minute and try again.`;
-  }
-  const count = await hourlyCount(userToken, login);
-  if (count !== null && count >= RATE_PER_HOUR) {
-    return `You have posted ${count} annotations in the past hour. Please try again later.`;
-  }
-  stamps.push(now);
-  recent.set(login, stamps);
-  if (recent.size > 5000) {
-    for (const [key, value] of recent) {
-      if (!value.some((at) => now - at < MINUTE)) recent.delete(key);
-    }
-  }
-  return null;
 }
 
 async function list(req: NextApiRequest, res: NextApiResponse) {
@@ -270,9 +256,9 @@ async function create(req: NextApiRequest, res: NextApiResponse) {
   }
   const login = whoami.ok ? ((await whoami.json()) as { login?: string }).login : undefined;
   if (login) {
-    const blocked = await rateLimit(userToken, login);
+    const blocked = await limiter.check(login, Date.now());
     if (blocked) {
-      res.setHeader('Retry-After', String(60));
+      res.setHeader('Retry-After', '60');
       res.status(429).json({ error: blocked });
       return;
     }
