@@ -34,6 +34,9 @@ session.
 - **One login** — annotations reuse the giscus session already in the host
   page's `localStorage`, so a reader who can comment can annotate without
   authorizing twice. Both share the same GitHub App and `ENCRYPTION_PASSWORD`.
+- **Replies on the page** — a reply added to an annotation issue on GitHub is
+  fetched with the annotation and shown under it, so a continued discussion
+  reads in place instead of behind a link. The newest 30 replies are shown.
 - **Moderation in the issue tracker** — only *open* labelled issues are listed.
   Closing an annotation hides it from the page; there is no separate admin UI.
 - **Rate limiting** — per GitHub account: 2 per minute (in-process burst guard)
@@ -46,11 +49,28 @@ session.
 Returns the open annotations for one post path:
 
 ```json
-{ "annotations": [ { "number": 2, "url": "…", "author": {…}, "quote": {…}, "bodyHTML": "…" } ] }
+{
+  "annotations": [
+    {
+      "number": 2,
+      "url": "…",
+      "author": { "login": "…", "avatarUrl": "…", "url": "…" },
+      "quote": { "exact": "…", "prefix": "…", "suffix": "…" },
+      "bodyHTML": "…",
+      "comments": 1,
+      "replies": [
+        { "id": 123, "url": "…", "author": {…}, "createdAt": "…", "updatedAt": "…", "bodyHTML": "…" }
+      ]
+    }
+  ]
+}
 ```
 
 Read with the App's installation token, so anonymous readers are not subject to
-GitHub's 60 requests/hour. Cached at the CDN for a minute.
+GitHub's 60 requests/hour. Replies come from the issue's comment thread: none
+are fetched for an issue without comments, the thread is read newest-first from
+its last page, and the newest `MAX_REPLIES` (30) are kept, oldest first.
+Cached at the CDN for a minute.
 
 ### `POST /api/annotations`
 

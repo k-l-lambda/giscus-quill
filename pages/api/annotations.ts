@@ -1,5 +1,13 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createRateLimiter, HOUR } from '../../lib/annotations/rateLimit';
+import {
+  adaptReplies,
+  COMMENTS_PER_PAGE,
+  newestCommentsPage,
+  stripQuotedBody,
+  type GitHubComment,
+  type Reply,
+} from '../../lib/annotations/replies';
 import { addCorsHeaders } from '../../lib/cors';
 import { assertOrigin } from '../../lib/config';
 import { decodeState } from '../../lib/oauth/state';
@@ -59,6 +67,7 @@ interface Annotation {
   comments: number;
   bodyHTML: string;
   quote: Quote;
+  replies: Reply[];
 }
 
 interface GIssue {
@@ -99,13 +108,7 @@ function decodeMarker(body: string | null) {
   }
 }
 
-// The issue body starts with a blockquote of the selected text, which the page
-// already shows by highlighting it; drop it from the rendered comment.
-function commentHTML(bodyHTML = '') {
-  return bodyHTML.replace(/^\s*<blockquote>[\s\S]*?<\/blockquote>\s*/, '');
-}
-
-function adapt(issue: GIssue, quote: Quote): Annotation {
+function adapt(issue: GIssue, quote: Quote, replies: Reply[] = []): Annotation {
   return {
     number: issue.number,
     url: issue.html_url,
@@ -117,8 +120,9 @@ function adapt(issue: GIssue, quote: Quote): Annotation {
     createdAt: issue.created_at,
     updatedAt: issue.updated_at,
     comments: issue.comments,
-    bodyHTML: commentHTML(issue.body_html),
+    bodyHTML: stripQuotedBody(issue.body_html),
     quote: { exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix },
+    replies,
   };
 }
 
@@ -154,6 +158,23 @@ async function hourlyCount(login: string) {
   return typeof data.total_count === 'number' ? data.total_count : null;
 }
 
+// Issue comments are only listable oldest first, so a thread longer than one
+// page asks for its last page and adaptReplies keeps the newest few of it.
+async function repliesOf(token: string, issue: GIssue): Promise<Reply[]> {
+  if (!issue.comments) return [];
+  const page = newestCommentsPage(issue.comments);
+  const url =
+    `${GITHUB_REPOS_API_URL}/${REPO}/issues/${issue.number}/comments` +
+    `?per_page=${COMMENTS_PER_PAGE}&page=${page}`;
+  try {
+    const response = await fetch(url, gh(token));
+    if (!response.ok) return [];
+    return adaptReplies((await response.json()) as GitHubComment[]);
+  } catch {
+    return [];
+  }
+}
+
 async function list(req: NextApiRequest, res: NextApiResponse) {
   const path = str(req.query.path, LIMITS.path, { min: 1 });
   if (!path || !PATH_RE.test(path)) {
@@ -169,7 +190,7 @@ async function list(req: NextApiRequest, res: NextApiResponse) {
     return;
   }
 
-  const annotations: Annotation[] = [];
+  const matched: { issue: GIssue; quote: Quote }[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const url =
       `${GITHUB_REPOS_API_URL}/${REPO}/issues?state=open&labels=${encodeURIComponent(LABEL)}` +
@@ -183,10 +204,16 @@ async function list(req: NextApiRequest, res: NextApiResponse) {
     for (const issue of issues) {
       if (issue.pull_request) continue;
       const marker = decodeMarker(issue.body);
-      if (marker && marker.path === path) annotations.push(adapt(issue, marker));
+      if (marker && marker.path === path) matched.push({ issue, quote: marker });
     }
     if (issues.length < 100) break;
   }
+
+  // Replies cost one request per annotated issue, so issues without any are
+  // skipped, and the whole list is fetched before the first reply so a slow
+  // thread delays the page instead of serialising every annotation.
+  const threads = await Promise.all(matched.map(({ issue }) => repliesOf(token, issue)));
+  const annotations = matched.map(({ issue, quote }, i) => adapt(issue, quote, threads[i]));
 
   res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
   res.status(200).json({ annotations });

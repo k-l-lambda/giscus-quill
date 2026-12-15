@@ -3,7 +3,7 @@
 const assert = require('node:assert');
 const { test } = require('node:test');
 
-const { createRateLimiter, MINUTE } = require('../.test-out/rateLimit.js');
+const { createRateLimiter, MINUTE } = require('../.test-out/annotations/rateLimit.js');
 
 const T0 = 1_000_000;
 
